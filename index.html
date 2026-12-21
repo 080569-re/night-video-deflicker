@@ -177,10 +177,21 @@ a{color:#a9eee0}.small{font-size:13px}.hidden{display:none}
           'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd',
           'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd'
         ];
-        const coreURL = await fetchAsBlobURL(cdns.map(x => x + '/ffmpeg-core.js'), 'text/javascript', 'FFmpeg 核心程式');
-        const wasmURL = await fetchAsBlobURL(cdns.map(x => x + '/ffmpeg-core.wasm'), 'application/wasm', 'FFmpeg WebAssembly');
-        setStatus('程式檔下載完成，正在啟動影片處理引擎…');
-        await withTimeout(ffmpeg.load({coreURL, wasmURL}), 90000, 'FFmpeg 引擎啟動');
+        // Keep the core JavaScript on its HTTPS CDN URL instead of converting
+        // it to a Blob URL. Some iOS WebKit versions fail to start the FFmpeg
+        // worker when the core script itself is loaded from a Blob URL.
+        // The WASM binary remains a Blob URL so it can be fetched cross-origin.
+        let coreURL = cdns[0] + '/ffmpeg-core.js';
+        let wasmURL;
+        try {
+          const test = await withTimeout(fetch(coreURL, {method:'HEAD'}), 20000, 'FFmpeg 核心程式連線');
+          if (!test.ok) throw new Error('主要 CDN 無法取得核心程式');
+        } catch (_) {
+          coreURL = cdns[1] + '/ffmpeg-core.js';
+        }
+        wasmURL = await fetchAsBlobURL(cdns.map(x => x + '/ffmpeg-core.wasm'), 'application/wasm', 'FFmpeg WebAssembly');
+        setStatus('程式檔已準備，正在啟動 iPhone 影片處理引擎…首次啟動可能需要較久，請保持頁面開啟。');
+        await withTimeout(ffmpeg.load({coreURL, wasmURL}), 240000, 'FFmpeg 引擎啟動');
         loaded = true;
         setStatus('影片處理引擎已就緒，開始處理影片…');
       }
