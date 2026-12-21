@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<title>夜景去閃爍｜免費影片工具</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#151d31;--line:#2a3652;--muted:#aab6cc;--accent:#8bd3c7;--accent2:#b8a7ff}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#0b1020,#101a2c);color:#f4f7fb;font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:760px;margin:auto;padding:28px 18px 56px}.tag{display:inline-block;padding:5px 10px;border:1px solid #426b68;border-radius:99px;color:#a9eee0;font-size:12px;letter-spacing:.04em}
+h1{font-size:clamp(28px,6vw,42px);line-height:1.15;margin:16px 0 10px}p{color:var(--muted);margin:8px 0 18px}
+.card{background:rgba(21,29,49,.94);border:1px solid var(--line);border-radius:20px;padding:20px;margin:18px 0;box-shadow:0 16px 40px #0003}
+label{display:block;font-weight:650;margin:0 0 8px}.drop{border:1.5px dashed #536584;border-radius:15px;padding:24px 14px;text-align:center;background:#10182a}
+input[type=file]{width:100%;color:var(--muted)}input[type=range]{width:100%;accent-color:var(--accent)}
+select,button{font:inherit}button{border:0;border-radius:13px;padding:14px 18px;font-weight:750;cursor:pointer}
+.primary{background:var(--accent);color:#10201e;width:100%;margin-top:16px}.secondary{background:#283650;color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.value{color:var(--accent);font-weight:750}
+video{width:100%;max-height:420px;background:#05080e;border-radius:12px;margin-top:12px}
+.note{font-size:13px;color:#aab6cc}.status{padding:12px 14px;border-radius:12px;background:#10182a;color:#dbe7f5;margin-top:14px;white-space:pre-wrap}
+.progress{height:8px;background:#26334c;border-radius:99px;overflow:hidden;margin-top:12px}.bar{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .2s}
+a{color:#a9eee0}.small{font-size:13px}.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <span class="tag">免費使用・瀏覽器本機處理</span>
+  <h1>夜景影片去閃爍</h1>
+  <p>使用 FFmpeg 的 Deflicker 濾鏡平滑影格間的亮度變化。影片會在你的裝置瀏覽器內處理，不會上傳到本網站伺服器。</p>
+
+  <section class="card">
+    <label for="file">1. 選擇影片</label>
+    <div class="drop">
+      <input id="file" type="file" accept="video/*">
+      <div class="note">不設定固定檔案大小或影片長度上限；可嘗試不同格式與長度。實際能否處理取決於瀏覽器、手機記憶體及影片編碼，大型／高解析度影片可能失敗。</div>
+    </div>
+    <div id="fileInfo" class="status hidden"></div>
+    <video id="sourcePreview" class="hidden" controls playsinline></video>
+  </section>
+
+  <section class="card">
+    <div class="row"><label for="strength">2. 去閃爍強度</label><span class="value" id="strengthText">5 影格｜中等</span></div>
+    <input id="strength" type="range" min="3" max="15" step="2" value="5">
+    <div class="row note"><span>3：較輕微，保留原始變化</span><span>15：較強，可能產生亮度拖影</span></div>
+    <p class="note">建議從 5 開始。若燈光仍閃爍，再試 7 或 9；若畫面變得不自然，改用 3。</p>
+    <label for="mode">3. 亮度計算方式</label>
+    <select id="mode" style="width:100%;padding:12px;border-radius:10px;background:#10182a;color:#fff;border:1px solid #43516d">
+      <option value="am">平均值（建議）</option>
+      <option value="gm">幾何平均值</option>
+    </select>
+    <button id="start" class="primary" disabled>開始去閃爍</button>
+    <div class="progress"><div id="bar" class="bar"></div></div>
+    <div id="status" class="status" aria-live="polite">請先選擇一段影片。</div>
+  </section>
+
+  <section id="resultCard" class="card hidden">
+    <label>4. 處理完成</label>
+    <video id="resultPreview" controls playsinline></video>
+    <a id="download" download="deflickered-video.mp4"><button class="primary">下載修正後影片</button></a>
+    <p class="note">請播放檢查招牌、路燈和暗部細節。去閃爍可能無法完全消除 LED 本身的高頻閃爍或橫向掃描條紋。</p>
+  </section>
+
+  <section class="card">
+    <strong>隱私與限制</strong>
+    <p class="small">影片只在目前瀏覽器分頁中處理；載入 FFmpeg 程式時會從公開 CDN 下載必要的程式檔。處理期間請保持頁面開啟。此工具不保證所有手機、影片編碼或超大型檔案都能成功。</p>
+    <p class="small">本工具不收費、不提供試用或訂閱，也沒有帳號系統；使用所需的 CDN 載入仍需要網路連線。</p>
+  </section>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  let inputFile = null, sourceUrl = null, outputUrl = null;
+  let ffmpeg = null, loaded = false, busy = false;
+
+  const setStatus = s => $('status').textContent = s;
+  const setProgress = p => $('bar').style.width = Math.max(0,Math.min(100,p)) + '%';
+
+  // These controls are initialized by a normal script, so a failed CDN/module
+  // import cannot leave the file picker and start button permanently disabled.
+  $('strength').addEventListener('input', () => {
+    const n = Number($('strength').value);
+    $('strengthText').textContent = `${n} 影格｜${n<=5?'輕至中等':n<=9?'中強':'強'}`;
+  });
+
+  $('file').addEventListener('change', e => {
+    inputFile = e.target.files && e.target.files[0] ? e.target.files[0] : null;
+    $('start').disabled = !inputFile || busy;
+    $('resultCard').classList.add('hidden');
+    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+    if (!inputFile) {
+      $('fileInfo').classList.add('hidden');
+      $('sourcePreview').classList.add('hidden');
+      setStatus('尚未選取影片。');
+      return;
+    }
+    sourceUrl = URL.createObjectURL(inputFile);
+    $('sourcePreview').src = sourceUrl;
+    $('sourcePreview').classList.remove('hidden');
+    $('fileInfo').classList.remove('hidden');
+    $('fileInfo').textContent = `${inputFile.name}\n${(inputFile.size/1024/1024).toFixed(1)} MB · ${inputFile.type || '影片檔'}`;
+    setStatus('影片已選取。按「開始去閃爍」即可處理。');
+    setProgress(0);
+  });
+
+  $('start').addEventListener('click', async () => {
+    if (!inputFile || busy) return;
+    busy = true;
+    $('start').disabled = true;
+    $('file').disabled = true;
+    $('resultCard').classList.add('hidden');
+    setProgress(0);
+
+    try {
+      if (!loaded) {
+        setStatus('正在連線載入 FFmpeg 模組…');
+        const withTimeout = (promise, ms, label) => Promise.race([
+          promise,
+          new Promise((_, reject) => setTimeout(() => reject(new Error(label + '逾時。請確認網路後重新整理頁面。')), ms))
+        ]);
+        let ffmpegPkg, utilPkg;
+        try {
+          [ffmpegPkg, utilPkg] = await withTimeout(Promise.all([
+            import('https://esm.sh/@ffmpeg/ffmpeg@0.12.10'),
+            import('https://esm.sh/@ffmpeg/util@0.12.1')
+          ]), 45000, 'FFmpeg JavaScript 模組載入');
+        } catch (firstError) {
+          setStatus('主要 CDN 連線較慢，正在切換備援 CDN…');
+          [ffmpegPkg, utilPkg] = await withTimeout(Promise.all([
+            import('https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js'),
+            import('https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.1/dist/esm/index.js')
+          ]), 45000, '備援 CDN 載入');
+        }
+        const { FFmpeg } = ffmpegPkg;
+        const { toBlobURL } = utilPkg;
+
+        ffmpeg = new FFmpeg();
+        ffmpeg.on('progress', ({ progress }) => {
+          setProgress(progress * 100);
+          setStatus(`影片正在處理：${Math.round(progress * 100)}%（請保持頁面開啟）`);
+        });
+        ffmpeg.on('log', ({ message }) => {
+          if (/error/i.test(message)) setStatus('FFmpeg：' + message.slice(-450));
+        });
+
+        // Download the single-thread WebAssembly core with visible progress.
+        // Try jsDelivr first, then unpkg. A timeout prevents an endless spinner.
+        const fetchAsBlobURL = async (urls, mime, label) => {
+          let lastError;
+          for (const url of urls) {
+            try {
+              setStatus(`${label}：連線下載中…`);
+              const response = await withTimeout(fetch(url), 90000, label);
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              const total = Number(response.headers.get('content-length')) || 0;
+              if (!response.body || !response.body.getReader) {
+                const blob = await response.blob();
+                return URL.createObjectURL(new Blob([blob], {type:mime}));
+              }
+              const reader = response.body.getReader();
+              const chunks = [];
+              let received = 0;
+              while (true) {
+                const {done, value} = await reader.read();
+                if (done) break;
+                chunks.push(value);
+                received += value.length;
+                if (total) setStatus(`${label}：${Math.round(received / total * 100)}%（${(received/1048576).toFixed(1)} MB）`);
+                else setStatus(`${label}：已下載 ${(received/1048576).toFixed(1)} MB`);
+              }
+              return URL.createObjectURL(new Blob(chunks, {type:mime}));
+            } catch (err) { lastError = err; }
+          }
+          throw lastError || new Error(label + '下載失敗');
+        };
+
+        const cdns = [
+          'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd',
+          'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd'
+        ];
+        const coreURL = await fetchAsBlobURL(cdns.map(x => x + '/ffmpeg-core.js'), 'text/javascript', 'FFmpeg 核心程式');
+        const wasmURL = await fetchAsBlobURL(cdns.map(x => x + '/ffmpeg-core.wasm'), 'application/wasm', 'FFmpeg WebAssembly');
+        setStatus('程式檔下載完成，正在啟動影片處理引擎…');
+        await withTimeout(ffmpeg.load({coreURL, wasmURL}), 90000, 'FFmpeg 引擎啟動');
+        loaded = true;
+        setStatus('影片處理引擎已就緒，開始處理影片…');
+      }
+
+      const extMatch = inputFile.name.match(/\.([a-zA-Z0-9]{1,8})$/);
+      const ext = extMatch ? extMatch[1].toLowerCase() : 'mp4';
+      const inputName = `input.${ext}`;
+      const outputName = 'deflickered.mp4';
+
+      setStatus('正在讀取影片到瀏覽器記憶體…');
+      await ffmpeg.writeFile(inputName, new Uint8Array(await inputFile.arrayBuffer()));
+
+      const size = Number($('strength').value);
+      const mode = $('mode').value;
+      setStatus(`正在去閃爍：${size} 影格。請保持頁面開啟…`);
+      const code = await ffmpeg.exec([
+        '-y','-i',inputName,
+        '-vf',`deflicker=size=${size}:mode=${mode}`,
+        '-c:v','libx264','-preset','ultrafast','-crf','18',
+        '-pix_fmt','yuv420p','-c:a','aac','-b:a','192k',
+        '-movflags','+faststart',outputName
+      ]);
+      if (code !== 0) throw new Error('影片處理失敗，可能是影片編碼不支援或裝置記憶體不足。');
+
+      const data = await ffmpeg.readFile(outputName);
+      const blob = new Blob([data.buffer], {type:'video/mp4'});
+      if (outputUrl) URL.revokeObjectURL(outputUrl);
+      outputUrl = URL.createObjectURL(blob);
+      $('resultPreview').src = outputUrl;
+      $('download').href = outputUrl;
+      $('resultCard').classList.remove('hidden');
+      setProgress(100);
+      setStatus(`完成！輸出大小 ${(blob.size/1024/1024).toFixed(1)} MB。`);
+      try { await ffmpeg.deleteFile(inputName); await ffmpeg.deleteFile(outputName); } catch {}
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      setStatus(`無法開始或處理失敗：${msg}\n\n若訊息提到 CDN、模組、CORS 或逾時，請確認網路連線後重新整理網站；如果仍失敗，請截圖完整錯誤訊息。`);
+    } finally {
+      busy = false;
+      $('start').disabled = !inputFile;
+      $('file').disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>
